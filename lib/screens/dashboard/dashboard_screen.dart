@@ -9,6 +9,7 @@ import '../../theme/spacing.dart';
 import '../../theme/typography.dart';
 import '../../models/summary.dart';
 import '../../models/track.dart';
+import '../../models/phase.dart';
 import '../../services/offline_queue.dart';
 import '../../services/sound_service.dart';
 import '../../widgets/runway_toast.dart';
@@ -21,6 +22,10 @@ class DashboardScreen extends ConsumerStatefulWidget {
 }
 
 class _DashboardScreenState extends ConsumerState<DashboardScreen> {
+  // null = "All" tab, otherwise the selected phase id
+  String? _selectedPhaseId;
+  bool _tabAutoSelected = false;
+
   @override
   void initState() {
     super.initState();
@@ -31,7 +36,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     await Future.wait([
       ref.read(summaryProvider.notifier).load(),
       ref.read(tracksProvider.notifier).load(),
+      ref.read(phasesProvider.notifier).load(),
     ]);
+    // Auto-select the active phase once on first load
+    if (!_tabAutoSelected && mounted) {
+      final phases = ref.read(phasesProvider).valueOrNull ?? [];
+      final active = phases.where((p) => p.isActive).firstOrNull;
+      if (active != null) {
+        setState(() {
+          _selectedPhaseId = active.id;
+          _tabAutoSelected = true;
+        });
+      }
+    }
   }
 
   Future<void> _quickLog(String trackId, int minutes, String trackTitle, Color color, {String? notes}) async {
@@ -87,7 +104,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   Widget build(BuildContext context) {
     final summaryAsync = ref.watch(summaryProvider);
     final tracksAsync = ref.watch(tracksProvider);
+    final phasesAsync = ref.watch(phasesProvider);
     final tracks = tracksAsync.valueOrNull ?? [];
+    final phases = phasesAsync.valueOrNull ?? [];
 
     return Scaffold(
       floatingActionButton: FloatingActionButton(
@@ -158,19 +177,46 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           );
         }
 
+        // Filter summaries by selected phase
+        final filteredSummaries = _selectedPhaseId == null
+            ? summaryList
+            : summaryList.where((s) {
+                final track = tracks.firstWhere(
+                  (t) => t.id == s.trackId,
+                  orElse: () => Track(
+                    id: s.trackId, userId: '', title: s.title,
+                    targetHours: s.target, startDate: '', endDate: '',
+                    rateSchedule: [], active: true, createdAt: DateTime.now(),
+                  ),
+                );
+                return track.phases.any((p) => p.phaseId == _selectedPhaseId);
+              }).toList();
+
         return RefreshIndicator(
           onRefresh: _load,
           color: RunwayColors.brand,
           child: CustomScrollView(
             slivers: [
               SliverToBoxAdapter(child: _DashboardHeader(summaries: summaryList)),
+
+              // Phase tab bar (only if phases exist)
+              if (phases.isNotEmpty)
+                SliverPersistentHeader(
+                  pinned: true,
+                  delegate: _PhaseTabBarDelegate(
+                    phases: phases,
+                    selectedPhaseId: _selectedPhaseId,
+                    onSelect: (id) => setState(() => _selectedPhaseId = id),
+                  ),
+                ),
+
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(
                     Spacing.base, Spacing.base, Spacing.base, 100),
                 sliver: SliverList(
                   delegate: SliverChildBuilderDelegate(
                     (context, i) {
-                      final s = summaryList[i];
+                      final s = filteredSummaries[i];
                       final track = tracks.firstWhere(
                         (t) => t.id == s.trackId,
                         orElse: () => Track(
@@ -190,7 +236,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         ),
                       );
                     },
-                    childCount: summaryList.length,
+                    childCount: filteredSummaries.length,
                   ),
                 ),
               ),
@@ -198,6 +244,108 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
           ),
         );
       }),
+    );
+  }
+}
+
+// ─── Phase Tab Bar ────────────────────────────────────────────────────────────
+
+class _PhaseTabBarDelegate extends SliverPersistentHeaderDelegate {
+  final List<Phase> phases;
+  final String? selectedPhaseId;
+  final void Function(String? id) onSelect;
+
+  const _PhaseTabBarDelegate({
+    required this.phases,
+    required this.selectedPhaseId,
+    required this.onSelect,
+  });
+
+  @override
+  double get minExtent => 48;
+  @override
+  double get maxExtent => 48;
+
+  @override
+  bool shouldRebuild(_PhaseTabBarDelegate old) =>
+      old.selectedPhaseId != selectedPhaseId || old.phases.length != phases.length;
+
+  @override
+  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+    return Container(
+      color: const Color(0xFF09080E),
+      height: 48,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: Spacing.base, vertical: 8),
+        children: [
+          _PhaseTab(label: 'All', selected: selectedPhaseId == null, active: false, onTap: () => onSelect(null)),
+          ...phases.map((p) => _PhaseTab(
+            label: p.name,
+            selected: selectedPhaseId == p.id,
+            active: p.isActive,
+            onTap: () => onSelect(p.id),
+          )),
+        ],
+      ),
+    );
+  }
+}
+
+class _PhaseTab extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _PhaseTab({required this.label, required this.selected, required this.active, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? RunwayColors.brand : context.rwTextSecondary;
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        margin: const EdgeInsets.only(right: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        decoration: BoxDecoration(
+          color: selected
+              ? (active ? RunwayColors.brand.withValues(alpha: 0.15) : context.rwSurfaceElevated)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected
+                ? (active ? RunwayColors.brand.withValues(alpha: 0.5) : context.rwBorder)
+                : Colors.transparent,
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (active && selected) ...[
+              Container(
+                width: 6, height: 6,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: RunwayColors.brand,
+                  boxShadow: [BoxShadow(color: RunwayColors.brand.withValues(alpha: 0.7), blurRadius: 4)],
+                ),
+              ),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontFamily: RunwayTypography.fontFamily,
+                fontSize: 12,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                color: selected ? (active ? RunwayColors.brand : context.rwTextPrimary) : color,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
