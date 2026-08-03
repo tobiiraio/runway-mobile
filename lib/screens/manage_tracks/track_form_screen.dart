@@ -7,6 +7,7 @@ import '../../providers/providers.dart';
 import '../../theme/colors.dart';
 import '../../theme/spacing.dart';
 import '../../models/track.dart';
+import '../../models/phase.dart';
 import '../../widgets/buttons.dart';
 import '../../services/notification_service.dart';
 
@@ -30,6 +31,8 @@ class _TrackFormScreenState extends ConsumerState<TrackFormScreen> {
   ];
   TimeOfDay? _slotStart;
   TimeOfDay? _slotEnd;
+  // phaseId -> { targetHours, slotStart, slotEnd }
+  final Map<String, Map<String, dynamic>> _phaseOverrides = {};
   bool _loading = false;
   String? _error;
   Track? _existing;
@@ -63,6 +66,14 @@ class _TrackFormScreenState extends ConsumerState<TrackFormScreen> {
       }).toList();
       _slotStart = _parseTime(track.slotStart);
       _slotEnd = _parseTime(track.slotEnd);
+      // Load existing phase overrides
+      for (final po in track.phases) {
+        _phaseOverrides[po.phaseId] = {
+          'targetHours': po.targetHours?.toStringAsFixed(0) ?? '',
+          'slotStart': po.slotStart,
+          'slotEnd': po.slotEnd,
+        };
+      }
     });
   }
 
@@ -95,6 +106,17 @@ class _TrackFormScreenState extends ConsumerState<TrackFormScreen> {
     }
     setState(() { _loading = true; _error = null; });
 
+    final phases = _phaseOverrides.entries.map((e) {
+      final v = e.value;
+      final th = double.tryParse(v['targetHours'] as String? ?? '');
+      return {
+        'phaseId': e.key,
+        if (th != null && th > 0) 'targetHours': th,
+        if (v['slotStart'] != null) 'slotStart': v['slotStart'],
+        if (v['slotEnd'] != null) 'slotEnd': v['slotEnd'],
+      };
+    }).toList();
+
     final body = {
       'title': title,
       'targetHours': target,
@@ -104,6 +126,7 @@ class _TrackFormScreenState extends ConsumerState<TrackFormScreen> {
       'rateSchedule': _rateSchedule,
       'slotStart': _slotStart != null ? _toHhmm(_slotStart!) : null,
       'slotEnd': _slotEnd != null ? _toHhmm(_slotEnd!) : null,
+      'phases': phases,
     };
 
     try {
@@ -304,6 +327,19 @@ class _TrackFormScreenState extends ConsumerState<TrackFormScreen> {
             ),
             const SizedBox(height: Spacing.base),
 
+            // ── Phase overrides ────────────────────────────────────────────
+            _PhaseOverridesSection(
+              phaseOverrides: _phaseOverrides,
+              onChanged: (id, key, value) => setState(() {
+                _phaseOverrides.putIfAbsent(id, () => {'targetHours': '', 'slotStart': null, 'slotEnd': null});
+                _phaseOverrides[id]![key] = value;
+              }),
+              parseTime: _parseTime,
+              toHhmm: _toHhmm,
+              pickTime: _pickTime,
+            ),
+            const SizedBox(height: Spacing.base),
+
             // ── Rate schedule ──────────────────────────────────────────────
             _SectionLabel('Rate schedule'),
             const SizedBox(height: Spacing.sm),
@@ -433,6 +469,236 @@ class _TimeField extends StatelessWidget {
     );
   }
 }
+
+// ─── Phase Overrides Section ──────────────────────────────────────────────────
+
+class _PhaseOverridesSection extends ConsumerWidget {
+  final Map<String, Map<String, dynamic>> phaseOverrides;
+  final void Function(String phaseId, String key, dynamic value) onChanged;
+  final TimeOfDay? Function(String?) parseTime;
+  final String Function(TimeOfDay) toHhmm;
+  final Future<TimeOfDay?> Function(TimeOfDay) pickTime;
+
+  const _PhaseOverridesSection({
+    required this.phaseOverrides,
+    required this.onChanged,
+    required this.parseTime,
+    required this.toHhmm,
+    required this.pickTime,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final phasesAsync = ref.watch(phasesProvider);
+    final phases = phasesAsync.valueOrNull ?? [];
+    if (phases.isEmpty) return const SizedBox.shrink();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _SectionLabel('Phase overrides'),
+        const SizedBox(height: 4),
+        Text(
+          'Override target and slot for specific phases.',
+          style: TextStyle(fontFamily: 'Poppins', fontSize: 11, color: context.rwTextSecondary),
+        ),
+        const SizedBox(height: Spacing.sm),
+        ...phases.map((phase) => _PhaseOverrideTile(
+          phase: phase,
+          data: phaseOverrides[phase.id],
+          onChanged: (key, value) => onChanged(phase.id, key, value),
+          parseTime: parseTime,
+          toHhmm: toHhmm,
+          pickTime: pickTime,
+        )),
+      ],
+    );
+  }
+}
+
+class _PhaseOverrideTile extends StatefulWidget {
+  final Phase phase;
+  final Map<String, dynamic>? data;
+  final void Function(String key, dynamic value) onChanged;
+  final TimeOfDay? Function(String?) parseTime;
+  final String Function(TimeOfDay) toHhmm;
+  final Future<TimeOfDay?> Function(TimeOfDay) pickTime;
+
+  const _PhaseOverrideTile({
+    required this.phase,
+    required this.data,
+    required this.onChanged,
+    required this.parseTime,
+    required this.toHhmm,
+    required this.pickTime,
+  });
+
+  @override
+  State<_PhaseOverrideTile> createState() => _PhaseOverrideTileState();
+}
+
+class _PhaseOverrideTileState extends State<_PhaseOverrideTile> {
+  bool _expanded = false;
+  late TextEditingController _targetCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetCtrl = TextEditingController(text: widget.data?['targetHours'] as String? ?? '');
+    if (widget.data != null) _expanded = true;
+  }
+
+  @override
+  void dispose() {
+    _targetCtrl.dispose();
+    super.dispose();
+  }
+
+  String _fmtTime(String hhmm) {
+    final parts = hhmm.split(':');
+    final h = int.parse(parts[0]);
+    final m = int.parse(parts[1]);
+    final suffix = h < 12 ? 'AM' : 'PM';
+    final hour = h % 12 == 0 ? 12 : h % 12;
+    return '$hour:${m.toString().padLeft(2, '0')} $suffix';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final phase = widget.phase;
+    final slotStart = widget.data?['slotStart'] as String?;
+    final slotEnd = widget.data?['slotEnd'] as String?;
+    final color = phase.isActive ? RunwayColors.brand : context.rwTextSecondary;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: Spacing.sm),
+      decoration: BoxDecoration(
+        color: context.rwSurfaceElevated,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: _expanded ? color.withValues(alpha: 0.4) : context.rwBorder),
+      ),
+      child: Column(
+        children: [
+          GestureDetector(
+            onTap: () => setState(() => _expanded = !_expanded),
+            behavior: HitTestBehavior.opaque,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              child: Row(
+                children: [
+                  Container(width: 3, height: 24,
+                    decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(phase.name,
+                          style: TextStyle(fontFamily: 'Poppins', fontSize: 13, fontWeight: FontWeight.w600, color: context.rwTextPrimary)),
+                      Text('${DateFormat('MMM d').format(DateTime.parse(phase.startDate))} – ${DateFormat('MMM d').format(DateTime.parse(phase.endDate))}',
+                          style: TextStyle(fontFamily: 'Poppins', fontSize: 10, color: context.rwTextSecondary)),
+                    ]),
+                  ),
+                  if (phase.isActive)
+                    Container(
+                      margin: const EdgeInsets.only(right: 8),
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: RunwayColors.brand.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text('ACTIVE', style: TextStyle(fontFamily: 'Poppins', fontSize: 8, fontWeight: FontWeight.w700, letterSpacing: 1, color: RunwayColors.brand)),
+                    ),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0,
+                    duration: const Duration(milliseconds: 200),
+                    child: Icon(Icons.keyboard_arrow_down_rounded, size: 18, color: context.rwTextSecondary),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_expanded)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Divider(height: 1),
+                  const SizedBox(height: Spacing.sm),
+                  TextFormField(
+                    controller: _targetCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    decoration: const InputDecoration(labelText: 'Target hours (override)', isDense: true),
+                    onChanged: (v) => widget.onChanged('targetHours', v),
+                  ),
+                  const SizedBox(height: Spacing.sm),
+                  Row(children: [
+                    Expanded(child: _MiniTimeField(
+                      label: 'Slot start',
+                      value: slotStart != null ? _fmtTime(slotStart) : null,
+                      onTap: () async {
+                        final initial = widget.parseTime(slotStart) ?? const TimeOfDay(hour: 9, minute: 0);
+                        final t = await widget.pickTime(initial);
+                        if (t != null) widget.onChanged('slotStart', widget.toHhmm(t));
+                      },
+                      onClear: slotStart != null ? () => widget.onChanged('slotStart', null) : null,
+                    )),
+                    const SizedBox(width: Spacing.sm),
+                    Expanded(child: _MiniTimeField(
+                      label: 'Slot end',
+                      value: slotEnd != null ? _fmtTime(slotEnd) : null,
+                      onTap: () async {
+                        final initial = widget.parseTime(slotEnd) ?? const TimeOfDay(hour: 10, minute: 0);
+                        final t = await widget.pickTime(initial);
+                        if (t != null) widget.onChanged('slotEnd', widget.toHhmm(t));
+                      },
+                      onClear: slotEnd != null ? () => widget.onChanged('slotEnd', null) : null,
+                    )),
+                  ]),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniTimeField extends StatelessWidget {
+  final String label;
+  final String? value;
+  final VoidCallback onTap;
+  final VoidCallback? onClear;
+  const _MiniTimeField({required this.label, required this.value, required this.onTap, this.onClear});
+
+  @override
+  Widget build(BuildContext context) {
+    final active = value != null;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          border: Border.all(color: active ? RunwayColors.brand.withValues(alpha: 0.5) : context.rwBorder),
+          borderRadius: BorderRadius.circular(8),
+          color: active ? RunwayColors.brand.withValues(alpha: 0.07) : context.rwSurface,
+        ),
+        child: Row(children: [
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(label, style: TextStyle(fontFamily: 'Poppins', fontSize: 9, color: context.rwTextSecondary)),
+            Text(value ?? 'Tap to set',
+                style: TextStyle(fontFamily: 'Poppins', fontSize: 12,
+                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                    color: active ? RunwayColors.brand : context.rwTextSecondary)),
+          ])),
+          if (onClear != null)
+            GestureDetector(onTap: onClear, child: Icon(Icons.close_rounded, size: 14, color: context.rwTextSecondary)),
+        ]),
+      ),
+    );
+  }
+}
+
+// ─── Date Field ───────────────────────────────────────────────────────────────
 
 class _DateField extends StatelessWidget {
   final String label;

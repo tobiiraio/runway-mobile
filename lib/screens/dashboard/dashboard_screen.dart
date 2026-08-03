@@ -34,7 +34,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     ]);
   }
 
-  Future<void> _quickLog(String trackId, int minutes, String trackTitle, Color color) async {
+  Future<void> _quickLog(String trackId, int minutes, String trackTitle, Color color, {String? notes}) async {
     final today = DateFormat('yyyy-MM-dd').format(DateTime.now());
     ref.read(summaryProvider.notifier).optimisticAddMinutes(trackId, minutes);
     SoundService.playLog();
@@ -47,8 +47,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       );
     }
     try {
-      await ref.read(trackServiceProvider).createSession(trackId, minutes, today);
-      // Auto-reload to update calendar grid and session times
+      await ref.read(trackServiceProvider).createSession(trackId, minutes, today, notes: notes);
       await ref.read(summaryProvider.notifier).load();
     } on DioException catch (e) {
       if (e.type == DioExceptionType.connectionError || e.type == DioExceptionType.unknown) {
@@ -71,13 +70,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   void _showQuickLog(BuildContext context, TrackSummary summary, Color color) {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => _QuickLogSheet(
         summary: summary,
         color: color,
-        onLog: (minutes) async {
+        onLog: (minutes, notes) async {
           Navigator.pop(context);
-          await _quickLog(summary.trackId, minutes, summary.title, color);
+          await _quickLog(summary.trackId, minutes, summary.title, color, notes: notes);
         },
       ),
     );
@@ -819,16 +819,32 @@ String _formatTime(String hhmm) {
 
 // ─── Quick Log Sheet ──────────────────────────────────────────────────────────
 
-class _QuickLogSheet extends StatelessWidget {
+class _QuickLogSheet extends StatefulWidget {
   final TrackSummary summary;
   final Color color;
-  final Future<void> Function(int minutes) onLog;
+  final Future<void> Function(int minutes, String? notes) onLog;
 
   const _QuickLogSheet(
       {required this.summary, required this.color, required this.onLog});
 
   @override
+  State<_QuickLogSheet> createState() => _QuickLogSheetState();
+}
+
+class _QuickLogSheetState extends State<_QuickLogSheet> {
+  final _notesCtrl = TextEditingController();
+  int? _selectedMinutes;
+
+  @override
+  void dispose() {
+    _notesCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final color = widget.color;
+    final summary = widget.summary;
     final options = [
       (15, '+15 min'),
       (30, '+30 min'),
@@ -838,7 +854,9 @@ class _QuickLogSheet extends StatelessWidget {
       (120, '+2 hours'),
     ];
 
-    return Container(
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
+      child: Container(
       decoration: BoxDecoration(
         color: context.rwSurface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
@@ -890,13 +908,14 @@ class _QuickLogSheet extends StatelessWidget {
             crossAxisSpacing: Spacing.sm,
             childAspectRatio: 2.4,
             children: options.map((opt) {
+              final selected = _selectedMinutes == opt.$1;
               return GestureDetector(
-                onTap: () => onLog(opt.$1),
+                onTap: () => setState(() => _selectedMinutes = opt.$1),
                 child: Container(
                   decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
+                    color: selected ? color.withValues(alpha: 0.2) : color.withValues(alpha: 0.07),
                     borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: color.withValues(alpha: 0.25)),
+                    border: Border.all(color: selected ? color : color.withValues(alpha: 0.25), width: selected ? 1.5 : 1),
                   ),
                   child: Center(
                     child: Text(opt.$2,
@@ -904,15 +923,50 @@ class _QuickLogSheet extends StatelessWidget {
                           fontFamily: RunwayTypography.fontFamily,
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
-                          color: color,
+                          color: selected ? color : color.withValues(alpha: 0.7),
                         )),
                   ),
                 ),
               );
             }).toList(),
           ),
+          const SizedBox(height: Spacing.base),
+          // Notes field
+          TextField(
+            controller: _notesCtrl,
+            style: TextStyle(color: context.rwTextPrimary, fontFamily: RunwayTypography.fontFamily, fontSize: 14),
+            maxLines: 2,
+            decoration: InputDecoration(
+              hintText: 'Add a note (optional)',
+              hintStyle: TextStyle(color: context.rwTextSecondary, fontSize: 13),
+              filled: true,
+              fillColor: context.rwSurfaceElevated,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: context.rwBorder)),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: context.rwBorder)),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: color.withValues(alpha: 0.6))),
+            ),
+          ),
+          const SizedBox(height: Spacing.base),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: _selectedMinutes == null ? null : () => widget.onLog(_selectedMinutes!, _notesCtrl.text.trim().isEmpty ? null : _notesCtrl.text.trim()),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: color,
+                foregroundColor: Colors.white,
+                disabledBackgroundColor: color.withValues(alpha: 0.3),
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+              child: Text(
+                _selectedMinutes == null ? 'Select duration' : 'Log session',
+                style: TextStyle(fontFamily: RunwayTypography.fontFamily, fontWeight: FontWeight.w700, fontSize: 15),
+              ),
+            ),
+          ),
         ],
       ),
-    );
+    ));
   }
 }

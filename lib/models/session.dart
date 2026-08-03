@@ -4,6 +4,7 @@ class Session {
   final String trackId;
   final int minutes;
   final String date;
+  final String? notes;
   final DateTime createdAt;
 
   const Session({
@@ -12,6 +13,7 @@ class Session {
     required this.trackId,
     required this.minutes,
     required this.date,
+    this.notes,
     required this.createdAt,
   });
 
@@ -21,6 +23,7 @@ class Session {
     trackId: j['trackId'] as String,
     minutes: j['minutes'] as int,
     date: j['date'] as String,
+    notes: j['notes'] as String?,
     createdAt: DateTime.parse(j['createdAt'] as String),
   );
 }

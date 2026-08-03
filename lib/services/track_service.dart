@@ -44,11 +44,12 @@ class TrackService {
     return (res.data as List).map((e) => Session.fromJson(e as Map<String, dynamic>)).toList();
   }
 
-  Future<Session> createSession(String trackId, int minutes, String date) async {
+  Future<Session> createSession(String trackId, int minutes, String date, {String? notes}) async {
     final res = await _client.dio.post('/sessions', data: {
       'trackId': trackId,
       'minutes': minutes,
       'date': date,
+      if (notes != null && notes.isNotEmpty) 'notes': notes,
     });
     return Session.fromJson(res.data as Map<String, dynamic>);
   }
