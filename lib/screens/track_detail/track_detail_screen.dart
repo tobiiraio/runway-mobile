@@ -7,6 +7,7 @@ import '../../theme/colors.dart';
 import '../../theme/spacing.dart';
 import '../../theme/typography.dart';
 import '../../models/milestone.dart';
+import '../../models/phase.dart';
 import '../../widgets/runway_card.dart';
 import '../../widgets/energy_rating_picker.dart';
 import '../../widgets/buttons.dart';
@@ -26,7 +27,7 @@ class _TrackDetailScreenState extends ConsumerState<TrackDetailScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    _tabs = TabController(length: 3, vsync: this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(sessionsProvider(widget.trackId).notifier).load();
       ref.read(milestonesProvider(widget.trackId).notifier).load();
@@ -87,7 +88,7 @@ class _TrackDetailScreenState extends ConsumerState<TrackDetailScreen>
           ),
           labelColor: RunwayColors.brand,
           unselectedLabelColor: Colors.white.withValues(alpha: 0.4),
-          tabs: const [Tab(text: 'Sessions'), Tab(text: 'Milestones')],
+          tabs: const [Tab(text: 'Sessions'), Tab(text: 'Milestones'), Tab(text: 'Details')],
         ),
       ),
       body: TabBarView(
@@ -95,6 +96,207 @@ class _TrackDetailScreenState extends ConsumerState<TrackDetailScreen>
         children: [
           _SessionsTab(trackId: widget.trackId),
           _MilestonesTab(trackId: widget.trackId),
+          _DetailsTab(trackId: widget.trackId),
+        ],
+      ),
+    );
+  }
+}
+
+// ─── Details Tab ─────────────────────────────────────────────────────────────
+
+class _DetailsTab extends ConsumerWidget {
+  final String trackId;
+  const _DetailsTab({required this.trackId});
+
+  String _fmtTime(String hhmm) {
+    final parts = hhmm.split(':');
+    final h = int.parse(parts[0]);
+    final m = int.parse(parts[1]);
+    final suffix = h < 12 ? 'AM' : 'PM';
+    final hour = h % 12 == 0 ? 12 : h % 12;
+    return '$hour:${m.toString().padLeft(2, '0')} $suffix';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tracks = ref.watch(tracksProvider).valueOrNull ?? [];
+    final phases = ref.watch(phasesProvider).valueOrNull ?? [];
+    final summaries = ref.watch(summaryProvider).valueOrNull ?? [];
+
+    final track = tracks.firstWhere(
+      (t) => t.id == trackId,
+      orElse: () => tracks.isNotEmpty ? tracks.first : throw Exception('Track not found'),
+    );
+
+    if (tracks.isEmpty) return const Center(child: CircularProgressIndicator(color: RunwayColors.brand));
+
+    final summary = summaries.firstWhere((s) => s.trackId == trackId, orElse: () => summaries.first);
+    final color = RunwayColors.forTrack(track.title, track.color);
+    final fmt = DateFormat('MMM d, yyyy');
+
+    return ListView(
+      padding: const EdgeInsets.all(Spacing.base),
+      children: [
+        // ── Progress overview ──
+        _DetailCard(
+          color: color,
+          children: [
+            _DetailRow(label: 'Logged', value: '${summary.loggedHours.toStringAsFixed(1)}h'),
+            _DetailRow(label: 'Target', value: '${summary.target.toStringAsFixed(0)}h'),
+            _DetailRow(
+              label: 'Progress',
+              value: '${(summary.target > 0 ? (summary.loggedHours / summary.target * 100) : 0).toStringAsFixed(0)}%',
+              accent: color,
+            ),
+            _DetailRow(label: 'Status', value: summary.status),
+          ],
+        ),
+        const SizedBox(height: Spacing.base),
+
+        // ── Schedule ──
+        _DetailCard(
+          color: color,
+          children: [
+            _DetailRow(label: 'Start date', value: track.startDate.isNotEmpty ? fmt.format(DateTime.parse(track.startDate)) : '—'),
+            _DetailRow(label: 'End date', value: track.endDate.isNotEmpty ? fmt.format(DateTime.parse(track.endDate)) : '—'),
+            if (track.slotStart != null)
+              _DetailRow(
+                label: 'Daily slot',
+                value: track.slotEnd != null
+                    ? '${_fmtTime(track.slotStart!)} – ${_fmtTime(track.slotEnd!)}'
+                    : _fmtTime(track.slotStart!),
+              ),
+            ...track.rateSchedule.map((r) => _DetailRow(
+              label: 'Rate from ${r.effectiveFrom}',
+              value: '${r.hoursPerWeekday}h/day',
+            )),
+          ],
+        ),
+
+        // ── Phase overrides ──
+        if (track.phases.isNotEmpty && phases.isNotEmpty) ...[
+          const SizedBox(height: Spacing.base),
+          Padding(
+            padding: const EdgeInsets.only(left: 4, bottom: Spacing.sm),
+            child: Text('Phase overrides'.toUpperCase(),
+                style: TextStyle(
+                  fontFamily: RunwayTypography.fontFamily,
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.8,
+                  color: context.rwTextSecondary,
+                )),
+          ),
+          ...track.phases.map((po) {
+            final phase = phases.firstWhere(
+              (p) => p.id == po.phaseId,
+              orElse: () => Phase(id: po.phaseId, name: po.phaseId, startDate: '', endDate: ''),
+            );
+            final active = phase.isActive;
+            return Container(
+              margin: const EdgeInsets.only(bottom: Spacing.sm),
+              padding: const EdgeInsets.all(Spacing.base),
+              decoration: BoxDecoration(
+                color: context.rwSurface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: active ? color.withValues(alpha: 0.4) : context.rwBorder),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(children: [
+                    Text(phase.name,
+                        style: TextStyle(
+                          fontFamily: RunwayTypography.fontFamily,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: context.rwTextPrimary,
+                        )),
+                    if (active) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: color.withValues(alpha: 0.4)),
+                        ),
+                        child: Text('ACTIVE',
+                            style: TextStyle(fontFamily: RunwayTypography.fontFamily, fontSize: 8, fontWeight: FontWeight.w700, letterSpacing: 1, color: color)),
+                      ),
+                    ],
+                  ]),
+                  const SizedBox(height: Spacing.sm),
+                  if (po.targetHours != null)
+                    _DetailRow(label: 'Target', value: '${po.targetHours!.toStringAsFixed(0)}h'),
+                  if (po.slotStart != null)
+                    _DetailRow(
+                      label: 'Slot',
+                      value: po.slotEnd != null
+                          ? '${_fmtTime(po.slotStart!)} – ${_fmtTime(po.slotEnd!)}'
+                          : _fmtTime(po.slotStart!),
+                    ),
+                ],
+              ),
+            );
+          }),
+        ],
+      ],
+    );
+  }
+}
+
+class _DetailCard extends StatelessWidget {
+  final Color color;
+  final List<Widget> children;
+  const _DetailCard({required this.color, required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: Spacing.base, vertical: Spacing.md),
+      decoration: BoxDecoration(
+        color: context.rwSurface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: context.rwBorder),
+      ),
+      child: Column(
+        children: children
+            .expand((w) => [w, Divider(height: 1, color: context.rwBorder)])
+            .toList()
+          ..removeLast(),
+      ),
+    );
+  }
+}
+
+class _DetailRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color? accent;
+  const _DetailRow({required this.label, required this.value, this.accent});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label,
+              style: TextStyle(
+                fontFamily: RunwayTypography.fontFamily,
+                fontSize: 13,
+                color: context.rwTextSecondary,
+              )),
+          Text(value,
+              style: TextStyle(
+                fontFamily: RunwayTypography.fontFamily,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: accent ?? context.rwTextPrimary,
+              )),
         ],
       ),
     );
@@ -155,38 +357,53 @@ class _SessionsTab extends ConsumerWidget {
                 }
               },
               child: RunwayCard(
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Bold minutes left
-                    Text(
-                      '${s.minutes}m',
-                      style: TextStyle(
-                        fontFamily: RunwayTypography.fontFamily,
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
-                        color: context.rwTextPrimary,
-                      ),
+                    Row(
+                      children: [
+                        Text(
+                          '${s.minutes}m',
+                          style: TextStyle(
+                            fontFamily: RunwayTypography.fontFamily,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: context.rwTextPrimary,
+                          ),
+                        ),
+                        Expanded(
+                          child: Text(
+                            s.date,
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontFamily: RunwayTypography.fontFamily,
+                              fontSize: 13,
+                              color: context.rwTextSecondary,
+                            ),
+                          ),
+                        ),
+                        Text(
+                          '${(s.minutes / 60).toStringAsFixed(1)}h',
+                          style: TextStyle(
+                            fontFamily: RunwayTypography.fontFamily,
+                            fontSize: 13,
+                            color: context.rwTextSecondary,
+                          ),
+                        ),
+                      ],
                     ),
-                    Expanded(
-                      child: Text(
-                        s.date,
-                        textAlign: TextAlign.center,
+                    if (s.notes != null && s.notes!.isNotEmpty) ...[
+                      const SizedBox(height: 6),
+                      Text(
+                        s.notes!,
                         style: TextStyle(
                           fontFamily: RunwayTypography.fontFamily,
-                          fontSize: 13,
+                          fontSize: 12,
                           color: context.rwTextSecondary,
+                          fontStyle: FontStyle.italic,
                         ),
                       ),
-                    ),
-                    // Hours right
-                    Text(
-                      '${(s.minutes / 60).toStringAsFixed(1)}h',
-                      style: TextStyle(
-                        fontFamily: RunwayTypography.fontFamily,
-                        fontSize: 13,
-                        color: context.rwTextSecondary,
-                      ),
-                    ),
+                    ],
                   ],
                 ),
               ),
