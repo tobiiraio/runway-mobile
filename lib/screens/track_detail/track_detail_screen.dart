@@ -309,6 +309,56 @@ class _SessionsTab extends ConsumerWidget {
   final String trackId;
   const _SessionsTab({required this.trackId});
 
+  void _showNotes(BuildContext context, String date, String notes) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => Container(
+        decoration: BoxDecoration(
+          color: context.rwSurface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border(top: BorderSide(color: context.rwBorder)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          Spacing.base, Spacing.base, Spacing.base,
+          MediaQuery.of(context).padding.bottom + Spacing.base,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 36, height: 4,
+                decoration: BoxDecoration(color: context.rwBorder, borderRadius: BorderRadius.circular(2)),
+              ),
+            ),
+            const SizedBox(height: Spacing.base),
+            Row(children: [
+              Icon(Icons.notes_rounded, size: 16, color: context.rwTextSecondary),
+              const SizedBox(width: 8),
+              Text(date,
+                  style: TextStyle(
+                    fontFamily: RunwayTypography.fontFamily,
+                    fontSize: 12,
+                    color: context.rwTextSecondary,
+                  )),
+            ]),
+            const SizedBox(height: Spacing.sm),
+            Text(notes,
+                style: TextStyle(
+                  fontFamily: RunwayTypography.fontFamily,
+                  fontSize: 15,
+                  color: context.rwTextPrimary,
+                  height: 1.5,
+                )),
+            const SizedBox(height: Spacing.base),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final async = ref.watch(sessionsProvider(trackId));
@@ -356,55 +406,48 @@ class _SessionsTab extends ConsumerWidget {
                   return false;
                 }
               },
-              child: RunwayCard(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Text(
-                          '${s.minutes}m',
-                          style: TextStyle(
-                            fontFamily: RunwayTypography.fontFamily,
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: context.rwTextPrimary,
-                          ),
+              child: GestureDetector(
+                onTap: s.notes != null && s.notes!.isNotEmpty
+                    ? () => _showNotes(context, s.date, s.notes!)
+                    : null,
+                child: RunwayCard(
+                  child: Row(
+                    children: [
+                      Text(
+                        '${s.minutes}m',
+                        style: TextStyle(
+                          fontFamily: RunwayTypography.fontFamily,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: context.rwTextPrimary,
                         ),
-                        Expanded(
-                          child: Text(
-                            s.date,
-                            textAlign: TextAlign.center,
-                            style: TextStyle(
-                              fontFamily: RunwayTypography.fontFamily,
-                              fontSize: 13,
-                              color: context.rwTextSecondary,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          '${(s.minutes / 60).toStringAsFixed(1)}h',
+                      ),
+                      Expanded(
+                        child: Text(
+                          s.date,
+                          textAlign: TextAlign.center,
                           style: TextStyle(
                             fontFamily: RunwayTypography.fontFamily,
                             fontSize: 13,
                             color: context.rwTextSecondary,
                           ),
                         ),
-                      ],
-                    ),
-                    if (s.notes != null && s.notes!.isNotEmpty) ...[
-                      const SizedBox(height: 6),
+                      ),
+                      if (s.notes != null && s.notes!.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 8),
+                          child: Icon(Icons.notes_rounded, size: 15, color: context.rwTextSecondary),
+                        ),
                       Text(
-                        s.notes!,
+                        '${(s.minutes / 60).toStringAsFixed(1)}h',
                         style: TextStyle(
                           fontFamily: RunwayTypography.fontFamily,
-                          fontSize: 12,
+                          fontSize: 13,
                           color: context.rwTextSecondary,
-                          fontStyle: FontStyle.italic,
                         ),
                       ),
                     ],
-                  ],
+                  ),
                 ),
               ),
             );
